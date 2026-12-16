@@ -1,51 +1,81 @@
 #!/usr/bin/env python3
-"""The bed's one-line excuse for not letting you get up.
+"""The bed's excuse, staged as a labour dispute.
 
-make.fun micro entry for:
-u-ishowspeed-the-funniest-one-line-excuse-your-bed-e8c23698
+Entry for make.fun slug
+u-ishowspeed-the-funniest-one-line-excuse-your-bed-e8c23698:
+one funny line (<=280 chars), in the bed's own voice, written to
+/output/entry.txt. The bed pleads not guilty to kidnapping and
+pleads union action instead -- blanket, pillow and cold floor are
+the picket line, and Monday has to bargain with coffee to get its
+worker back.
 """
 
-import os
-import stat
+from collections import namedtuple
+from pathlib import Path
 
-LINE = (
-    "I didn't trap you — gravity held the door, the blanket bribed you "
-    "with warmth, your pillow negotiated 'five more minutes,' and the "
-    "cold floor lost the vote before Monday could cross-examine you "
-    "pre-coffee."
+Beat = namedtuple("Beat", ["role", "text"])
+
+# The picket line, in speaking order. Keeping the beats named makes
+# the joke's mechanics -- denial, demands, condition -- auditable.
+BEATS = (
+    Beat("denial", "This isn't a kidnapping, it's a union action:"),
+    Beat("blanket", "the blanket's on strike for warmth,"),
+    Beat("pillow", "the pillow demands five more minutes,"),
+    Beat("floor", "the cold floor's locked out,"),
+    Beat("condition", "and Monday doesn't get you back until it negotiates with coffee."),
 )
 
+GATE_MIN, GATE_MAX = 1, 280
+DESTINATIONS = (Path("/output/entry.txt"), Path("entry.txt"))
 
-def validate(line: str) -> str:
-    """Enforce the entry gate: UTF-8, single line, 1-280 characters."""
-    assert line.strip(), "entry must not be only whitespace"
-    assert "\n" not in line and "\r" not in line, "entry must be one line"
-    assert 1 <= len(line) <= 280, f"entry must be 1-280 chars, got {len(line)}"
-    line.encode("utf-8")
+
+def gate_problems(line: str) -> list[str]:
+    """Mirror the sealed gate: UTF-8, one line, 1-280 chars, non-blank."""
+    problems = []
+    if not line.strip():
+        problems.append("only whitespace")
+    if any(ch in line for ch in "\r\n"):
+        problems.append("more than one line")
+    if not GATE_MIN <= len(line) <= GATE_MAX:
+        problems.append(f"{len(line)} chars, outside {GATE_MIN}-{GATE_MAX}")
+    try:
+        line.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        problems.append(f"not UTF-8 encodable: {exc}")
+    return problems
+
+
+def build_line() -> str:
+    line = " ".join(beat.text for beat in BEATS)
+    problems = gate_problems(line)
+    if problems:
+        raise ValueError("entry fails the gate: " + "; ".join(problems))
     return line
 
 
-def write_entry(line: str) -> str:
-    """Write the line to /output/entry.txt, falling back to ./entry.txt."""
-    for out in ("/output/entry.txt", "entry.txt"):
+def publish(line: str) -> Path:
+    """Write to /output/entry.txt (0644); fall back to ./entry.txt locally."""
+    last_error: OSError | None = None
+    for dest in DESTINATIONS:
         try:
-            parent = os.path.dirname(out)
-            if parent:
-                os.makedirs(parent, exist_ok=True)
-            with open(out, "w", encoding="utf-8", newline="") as f:
-                f.write(line)
-            os.chmod(out, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)  # 0644
-            return out
-        except OSError:
-            continue
-    raise OSError("could not write entry.txt to /output or the working directory")
+            if dest.parent != Path("."):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(line, encoding="utf-8", newline="")
+            dest.chmod(0o644)
+            # Read back: the grader reads exactly these bytes.
+            if dest.read_text(encoding="utf-8") != line:
+                raise OSError(f"readback mismatch at {dest}")
+            return dest
+        except OSError as exc:
+            last_error = exc
+    raise OSError(f"could not publish entry.txt: {last_error}")
 
 
 def main() -> None:
-    line = validate(LINE)
-    out = write_entry(line)
+    line = build_line()
+    dest = publish(line)
     print(line)
-    print(f"[{len(line)} chars -> {out}]")
+    print(f"[{len(line)} chars, gate OK -> {dest}]")
 
 
 if __name__ == "__main__":
